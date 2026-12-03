@@ -1,0 +1,71 @@
+name: Selftest
+
+# 一次性自检：只验证配置加载 + 抓取 + 报告生成，不推飞书。验完即删。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v3
+
+      - name: Install dependencies
+        run: uv sync --frozen --no-dev
+
+      - name: Load config
+        run: |
+          uv run python - <<'PY'
+          from trendradar.core.loader import load_config
+          c = load_config()
+          for k in ("ENABLE_CRAWLER", "REPORT_MODE", "DISPLAY_MODE",
+                    "MAX_NEWS_PER_KEYWORD", "STORAGE_BACKEND", "FILTER_METHOD",
+                    "FEISHU_WEBHOOK_URL", "AI_ANALYSIS_ENABLED", "AI_TRANSLATION_ENABLED"):
+              print("%-24s = %r" % (k, c.get(k, "<缺失>")))
+          plats = c.get("PLATFORMS") or []
+          print("平台数 =", len(plats), plats)
+          PY
+
+      - name: Run crawler without feishu
+        run: |
+          set +e
+          uv run python -m trendradar
+          echo "crawler_exit=$?"
+
+      - name: Dump report
+        if: always()
+        run: |
+          echo "======== output 文件 ========"
+          find output -type f 2>/dev/null | head -40
+          echo "======== 文本报告前 100 行 ========"
+          for f in $(find output -name "*.txt" 2>/dev/null | head -2); do
+            echo "===== $f ====="
+            head -100 "$f"
+          done
+          echo "======== SQLite 里的新闻条数 ========"
+          for db in $(find output -name "*.db" 2>/dev/null | head -2); do
+            echo "--- $db"
+            uv run python - "$db" <<'PY'
+          import sqlite3, sys
+          con = sqlite3.connect(sys.argv[1])
+          for (t,) in con.execute("select name from sqlite_master where type='table'"):
+              try:
+                  n = con.execute("select count(*) from %s" % t).fetchone()[0]
+                  print("  %-24s %d" % (t, n))
+              except Exception as e:
+                  print("  %-24s ?" % t, e)
+          PY
+          done

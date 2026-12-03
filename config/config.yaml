@@ -1,0 +1,199 @@
+# ═══════════════════════════════════════════════════════════════
+#  TrendRadar · 财联社 7x24 电报 → 飞书
+#  基于上游 6.12.0 的 config.yaml 定点修改，未删任何键，避免版本不兼容。
+#
+#  改了什么：
+#    · platforms.sources 只留 id=cls（电报全量流，不是 cls-hot 话题榜）
+#    · report.mode=incremental  只推新增
+#    · report.display_mode=platform  按「平台」而非「关键词」分组
+#    · report.max_news_per_keyword=0  不按关键词截断条数
+#    · rss / web_search / ai_analysis / ai_translation 全关
+#    · storage.backend=local，数据落 output/，由 Actions 缓存跨轮持久化
+#    · 飞书 webhook 留空，运行时由环境变量 FEISHU_WEBHOOK_URL 覆盖
+#
+#  ⚠️ config/frequency_words.txt 里不要写任何财经词组，
+#     一旦有词组，TrendRadar 会切成「只推命中这些词」的白名单模式。
+# ═══════════════════════════════════════════════════════════════
+
+app:
+  timezone: Asia/Shanghai
+  show_version_update: true
+schedule:
+  enabled: false
+  preset: morning_evening
+platforms:
+  enabled: true
+  api_url: ''
+  sources:
+  - id: cls
+    name: 财联社电报
+    expected_domain: cls.cn
+rss:
+  enabled: false
+  freshness_filter:
+    enabled: true
+    max_age_days: 1
+  feeds: []
+web_search:
+  enabled: false
+  provider: deepseek
+  queries_file: ''
+  query_mode: direct
+  fetch_count: 20
+  max_items_per_topic: 8
+  freshness_days: 7
+  dedup_days: 7
+  min_score: 0.5
+  min_authority: -1
+  allow_unknown_authority: true
+  need_content: false
+  notification_show_snippet: false
+  providers:
+    deepseek:
+      api_key: ''
+      api_base: https://api.deepseek.com
+      localization: ''
+report:
+  mode: incremental
+  display_mode: platform
+  sort_by_position_first: false
+  rank_threshold: 5
+  max_news_per_keyword: 0
+filter:
+  method: keyword
+  priority_sort_enabled: true
+ai_filter:
+  batch_size: 200
+  batch_interval: 2
+  min_score: 0.7
+  reclassify_threshold: 0.6
+  prompt_file: prompt.txt
+  extract_prompt_file: extract_prompt.txt
+  update_tags_prompt_file: update_tags_prompt.txt
+display:
+  region_order:
+  - hotlist
+  regions:
+    hotlist: true
+    new_items: false
+    rss: false
+    web_search: false
+    standalone: false
+    ai_analysis: false
+  standalone:
+    platforms: []
+    rss_feeds: []
+    max_items: 20
+notification:
+  enabled: true
+  channels:
+    feishu:
+      webhook_url: ''
+    dingtalk:
+      webhook_url: ''
+    wework:
+      webhook_url: ''
+      msg_type: markdown
+    telegram:
+      bot_token: ''
+      chat_id: ''
+    email:
+      from: ''
+      password: ''
+      to: ''
+      smtp_server: ''
+      smtp_port: ''
+    ntfy:
+      server_url: https://ntfy.sh
+      topic: ''
+      token: ''
+    bark:
+      url: ''
+    slack:
+      webhook_url: ''
+    generic_webhook:
+      webhook_url: ''
+      payload_template: ''
+storage:
+  backend: local
+  formats:
+    sqlite: true
+    txt: false
+    html: true
+  local:
+    data_dir: output
+    retention_days: 0
+  remote:
+    retention_days: 0
+    endpoint_url: ''
+    bucket_name: ''
+    access_key_id: ''
+    secret_access_key: ''
+    region: ''
+  pull:
+    enabled: false
+    days: 7
+ai:
+  model: deepseek/deepseek-v4-flash
+  api_key: ''
+  api_base: ''
+  timeout: 120
+  temperature: 1.0
+  max_tokens: 5000
+  num_retries: 1
+  fallback_models: []
+ai_analysis:
+  enabled: false
+  language: Chinese
+  prompt_file: ai_analysis_prompt.txt
+  mode: follow_report
+  max_news_for_analysis: 150
+  include_rss: false
+  include_web_search: true
+  search_summary_max_chars: 300
+  include_standalone: true
+  include_rank_timeline: true
+ai_translation:
+  enabled: false
+  language: 中文
+  prompt_file: ai_translation_prompt.txt
+  batch_size: 100
+  batch_interval: 2
+  scope:
+    hotlist: false
+    rss: true
+    web_search: false
+    standalone: true
+advanced:
+  debug: false
+  version_check_url: https://raw.githubusercontent.com/sansan0/TrendRadar/refs/heads/master/version
+  mcp_version_check_url: https://raw.githubusercontent.com/sansan0/TrendRadar/refs/heads/master/version_mcp
+  configs_version_check_url: https://raw.githubusercontent.com/sansan0/TrendRadar/refs/heads/master/version_configs
+  crawler:
+    request_interval: 2000
+    use_proxy: false
+    default_proxy: http://127.0.0.1:10801
+  rss:
+    request_interval: 1000
+    timeout: 15
+    use_proxy: false
+    proxy_url: ''
+  web_search:
+    request_interval: 1000
+    timeout: 20
+    max_retries: 2
+    use_proxy: false
+    proxy_url: ''
+  weight:
+    rank: 0.6
+    frequency: 0.3
+    hotness: 0.1
+  max_accounts_per_channel: 3
+  batch_size:
+    default: 4000
+    dingtalk: 20000
+    feishu: 30000
+    bark: 4000
+    slack: 4000
+  batch_send_interval: 3
+  feishu_message_separator: ━━━━━━━━━━━━━━━━

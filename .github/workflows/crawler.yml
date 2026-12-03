@@ -1,0 +1,77 @@
+name: CLS to Feishu
+
+# ═══════════════════════════════════════════════════════════════
+#  财联社 7x24 电报 → 飞书
+#  · 每 20 分钟抓一次 newsnow 的 cls 全量电报流
+#    （实测 30 条跨度 45.8 分钟 = 0.65 条/分钟，20 分钟约 13 条，余量 2.3 倍）
+#  · output/ 通过 Actions 缓存跨轮持久化，保证 report.mode=incremental 真的只推新增
+#  · 飞书 webhook 走仓库 Secret，TrendRadar loader 会优先读环境变量
+# ═══════════════════════════════════════════════════════════════
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: cls-feishu
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # 不还原 output/ 的话，每轮容器都是空的，30 条会全量重推一遍
+      - name: Restore data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: output
+          key: tr-data-${{ github.run_id }}
+          restore-keys: |
+            tr-data-
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+
+      - name: Install dependencies
+        run: uv sync --frozen --no-dev
+
+      - name: Check Feishu secret
+        env:
+          HOOK: ${{ secrets.FEISHU_WEBHOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::仓库 Secret FEISHU_WEBHOOK_URL 未设置，推送会静默失败"
+            exit 1
+          fi
+          echo "飞书 webhook 已注入（长度 ${#HOOK}）"
+
+      - name: Run crawler
+        env:
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          GITHUB_ACTIONS: "true"
+        run: uv run python -m trendradar
+
+      # 抓取失败也要落盘，否则下一轮重复推送
+      - name: Save data cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: output
+          key: tr-data-${{ github.run_id }}
