@@ -739,6 +739,11 @@ def convert_keyword_stats_to_platform_stats(
             # 复制 title_data 并添加匹配的关键词
             title_with_keyword = title_data.copy()
             title_with_keyword["matched_keyword"] = keyword
+            # 电报流没有真实榜单排名：ranks 是抓取时按接口返回顺序填的数组下标，
+            # 渲染出来是 [1][2][3]…，只会让人误以为是脚注/链接编号。
+            # 清空后 format_rank_display 返回空串，排序也会退化为稳定排序，
+            # 正好保持接口原本的时间倒序。
+            title_with_keyword["ranks"] = []
             platform_map[source_name].append(title_with_keyword)
 
     # 2. 去重（同一平台下相同标题只保留一条，保留第一个匹配的关键词）
