@@ -2,36 +2,62 @@ name: CLS to Feishu
 
 # ═══════════════════════════════════════════════════════════════
 #  财联社 7x24 电报 → 飞书
-#  · 每 20 分钟抓一次 newsnow 的 cls 全量电报流
-#    （实测 30 条跨度 45.8 分钟 = 0.65 条/分钟，20 分钟约 13 条，余量 2.3 倍）
-#  · output/ 通过 Actions 缓存跨轮持久化，保证 report.mode=incremental 真的只推新增
-#  · 飞书 webhook 走仓库 Secret，TrendRadar loader 会优先读环境变量
+#
+#  【为什么不用 schedule】
+#    这个 GitHub 账号的 schedule 事件被静默丢弃：昨晚 12 小时、36 个 cron
+#    窗口零触发，而同期 push 与 workflow_dispatch 全部正常。已实测确认，
+#    不是 cron 语法或分支问题，继续等下去不会自愈。
+#
+#  【改用自链触发】
+#    每轮结束时把 .tick 时间戳 amend 进一个固定 commit，用 PAT push 回 main，
+#    由 push 事件唤起下一轮。下一轮开头按 .tick 补足 20 分钟，形成稳定节拍。
+#    注意：GITHUB_TOKEN 的 push 不会触发 workflow（GitHub 防递归），必须用 PAT。
+#
+#  【数据去重】
+#    output/ 走 Actions 缓存跨轮持久化，report.mode=incremental 只推新增。
+#    缓存丢了会把当前 30 条全量重推一遍，所以 cancel-in-progress 必须为 false。
 # ═══════════════════════════════════════════════════════════════
 
 on:
-  schedule:
-    - cron: "*/20 * * * *"
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: cls-feishu
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    # 每轮含 pace 等待约 20 分钟，留足余量
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          # 必须用 PAT：GITHUB_TOKEN push 不会触发下一轮
+          token: ${{ secrets.GH_PAT }}
 
-      # 不还原 output/ 的话，每轮容器都是空的，30 条会全量重推一遍
+      # 上一轮结束得太快就在这里补足 20 分钟，避免链变成每分钟一轮
+      - name: Pace to 20-min window
+        run: |
+          LAST=$(cat .tick 2>/dev/null || echo 0)
+          case "$LAST" in (*[!0-9]*|"") LAST=0 ;; esac
+          NOW=$(date +%s)
+          DIFF=$(( NOW - LAST ))
+          echo "距上次窗口: $(( DIFF / 60 )) 分 $(( DIFF % 60 )) 秒"
+          if [ "$LAST" -ne 0 ] && [ "$DIFF" -lt 1140 ]; then
+            WAIT=$(( 1140 - DIFF ))
+            echo "等待 ${WAIT} 秒以补足 20 分钟间隔"
+            sleep "$WAIT"
+          fi
+
       - name: Restore data cache
         uses: actions/cache/restore@v4
         with:
@@ -67,7 +93,7 @@ jobs:
           GITHUB_ACTIONS: "true"
         run: uv run python -m trendradar
 
-      # 抓取失败也要落盘，否则下一轮重复推送
+      # 抓取失败也要落盘，否则下一轮丢去重基线，会把存量重推一遍
       - name: Save data cache
         if: always()
         continue-on-error: true
@@ -75,3 +101,22 @@ jobs:
         with:
           path: output
           key: tr-data-${{ github.run_id }}
+
+      # 写时间戳并推回 main，由 push 事件唤起下一轮
+      # 只用 --force-with-lease：万一远端有新提交（例如改了配置），宁可断链也不覆盖
+      - name: Chain next run
+        if: always()
+        continue-on-error: true
+        run: |
+          set -u
+          date +%s > .tick
+          git config user.name  "cls-feishu-bot"
+          git config user.email "cls-feishu-bot@users.noreply.github.com"
+          git add .tick
+          if git log -1 --format=%s | grep -q "^chore: tick"; then
+            git commit --amend --no-edit
+            git push --force-with-lease origin HEAD:main && echo "接力已提交（amend）"
+          else
+            git commit -m "chore: tick"
+            git push origin HEAD:main && echo "接力已提交（首次）"
+          fi
